@@ -1,0 +1,29 @@
+{
+  "name": "codeshape-open",
+  "version": "1.0.0",
+  "description": "Open-source reimplementation of codeshape: read prose like code",
+  "type": "module",
+  "bin": {
+    "codeshape": "./cli.mjs"
+  },
+  "scripts": {
+    "start": "python3 -m http.server 8000"
+  },
+  "license": "MIT",
+  "author": "Andrew Soon",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/andrewsoonqn/codeshape-open.git"
+  },
+  "bugs": {
+    "url": "https://github.com/andrewsoonqn/codeshape-open/issues"
+  },
+  "homepage": "https://github.com/andrewsoonqn/codeshape-open#readme",
+  "keywords": [
+    "adhd",
+    "reading",
+    "accessibility",
+    "prose",
+    "cli"
+  ]
+}

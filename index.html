@@ -1,0 +1,1343 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>codeshape-re: read prose like code</title>
+<meta name="description" content="A local, client-side reimplementation of codeshape. Paste a wall of text and read it like code. Nothing leaves your browser.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23000'/%3E%3Cpath d='M8 10h10M11 16h13M11 22h8' stroke='%23fff' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+@font-face { font-family: "Geist"; src: url("fonts/geist.woff2") format("woff2"); font-weight: 400 600; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url("fonts/geist-mono.woff2") format("woff2"); font-weight: 400 600; font-display: swap; }
+:root {
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
+  --ease-drawer: cubic-bezier(.32, .72, 0, 1);
+  --row: 24px;
+  --out-fs: 13.5px;
+  --in-fs: 15.5px;
+  --in-lh: 1.75;
+  --in-pad: 22px 28px 40vh;
+  --ls: 0em;
+  --ws: 0em;
+  --sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+[data-theme="dark"] {
+  --bg: #0a0a0a; --panel: #000; --line: #1f1f1f; --line2: #262626; --guide: #222;
+  --fg: #ededed; --muted: #a1a1a1; --faint: #4d4d4d; --hover: #0f0f0f; --active: #141414;
+  --kw: #c472fb; --neg: #ff4d8d; --str: #62c073; --num: #ffb224; --type: #52a8ff; --com: #6f6f6f;
+  --btn: #ededed; --btn-fg: #0a0a0a; --sel: rgba(82, 168, 255, .22);
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  --bg: #fafafa; --panel: #fff; --line: #eaeaea; --line2: #e2e2e2; --guide: #ededed;
+  --fg: #171717; --muted: #666; --faint: #b4b4b4; --hover: #f7f7f7; --active: #f2f2f2;
+  --kw: #8e4ec6; --neg: #d6246e; --str: #297c3b; --num: #a35200; --type: #0068d6; --com: #999;
+  --btn: #171717; --btn-fg: #fff; --sel: rgba(0, 104, 214, .14);
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg); color: var(--fg); font: 14px/1.5 var(--sans);
+  display: grid; grid-template-rows: 56px 1fr 30px; overflow: hidden; height: 100dvh;
+  -webkit-font-smoothing: antialiased;
+}
+::selection { background: var(--sel); }
+button, a { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--type); outline-offset: 2px; border-radius: 6px; }
+
+header {
+  display: flex; align-items: center; gap: 12px; padding: 0 16px 0 20px;
+  border-bottom: 1px solid var(--line);
+}
+.brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.mark { width: 22px; height: 22px; flex: none; }
+.brand b { font-weight: 600; letter-spacing: -.01em; }
+.brand .slash { color: var(--faint); font-weight: 300; font-size: 18px; margin: 0 -2px; }
+.brand .tag { color: var(--muted); white-space: nowrap; }
+.spacer { flex: 1; }
+.controls { display: flex; align-items: center; gap: 8px; }
+
+.seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 8px; padding: 2px; gap: 2px; }
+.seg button {
+  border: 0; background: none; height: 26px; padding: 0 10px; border-radius: 6px; cursor: pointer;
+  color: var(--muted); font-size: 13px; transition: color 150ms ease, background-color 150ms ease;
+}
+.seg button[aria-pressed="true"] { background: var(--active); color: var(--fg); box-shadow: 0 0 0 1px var(--line2); }
+
+.btn {
+  height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line2);
+  background: var(--panel); color: var(--fg); cursor: pointer; display: inline-flex; align-items: center; gap: 7px;
+  font-size: 13px; font-weight: 500; text-decoration: none; white-space: nowrap;
+  transition: transform 160ms var(--ease-out), background-color 150ms ease, border-color 150ms ease;
+}
+.btn:active { transform: scale(.97); }
+.btn svg { width: 15px; height: 15px; flex: none; }
+.btn.icon { width: 32px; padding: 0; justify-content: center; }
+.btn[aria-pressed="true"] { border-color: var(--fg); }
+@media (hover: hover) and (pointer: fine) {
+  .btn:hover { background: var(--hover); border-color: var(--faint); }
+  .seg button:not([aria-pressed="true"]):hover { color: var(--fg); }
+}
+
+main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); min-height: 0; position: relative; }
+.pane { display: grid; grid-template-rows: 40px 1fr; min-height: 0; min-width: 0; background: var(--panel); }
+.pane + .pane { border-left: 1px solid var(--line); }
+.tab {
+  display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid var(--line);
+  font: 12.5px var(--mono); color: var(--muted); background: var(--bg);
+}
+.tab .file { color: var(--fg); display: flex; align-items: center; gap: 7px; }
+.tab .file i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
+.tab .file i.dot-in { background: var(--faint); }
+.tab .file i.dot-out { background: var(--kw); }
+.tab .meta { margin-left: auto; color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tab .clear { border: 0; background: none; color: var(--faint); cursor: pointer; padding: 2px 4px; font: inherit; border-radius: 4px; }
+@media (hover: hover) and (pointer: fine) { .tab .clear:hover { color: var(--fg); } }
+
+.editor { position: relative; min-height: 0; overflow: hidden; }
+textarea, .backdrop {
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; border: 0;
+  padding: var(--in-pad); font: var(--in-fs)/var(--in-lh) var(--sans); letter-spacing: var(--ls); word-spacing: var(--ws);
+  white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; tab-size: 4;
+  overflow-y: auto; scrollbar-gutter: stable;
+}
+textarea { resize: none; outline: 0; background: transparent; color: var(--fg); caret-color: var(--type); z-index: 1; }
+.backdrop { color: transparent; overflow: hidden; pointer-events: none; user-select: none; }
+.backdrop mark {
+  color: transparent; border-radius: 3px;
+  background: color-mix(in srgb, var(--type) 20%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--type) 20%, transparent);
+}
+textarea::placeholder { color: var(--faint); }
+
+.out { letter-spacing: var(--ls); word-spacing: var(--ws); overflow: auto; outline: none; padding: 18px 0 40vh; font: var(--out-fs)/var(--row) var(--mono); font-feature-settings: "liga" 0; }
+.row {
+  display: grid; grid-template-columns: 56px 22px minmax(0, 1fr); min-height: var(--row);
+  padding-right: 28px; cursor: default;
+}
+.row .n { text-align: right; color: var(--faint); font-variant-numeric: tabular-nums; user-select: none; padding-right: 2px; letter-spacing: 0; word-spacing: 0; }
+.row .f { display: grid; place-items: center; color: var(--faint); user-select: none; }
+.row .f button {
+  width: 18px; height: 18px; border: 0; background: none; border-radius: 4px; cursor: pointer; padding: 0;
+  display: grid; place-items: center; color: inherit; opacity: 0; transition: opacity 120ms ease, transform 160ms var(--ease-out);
+}
+.row .f svg { width: 12px; height: 12px; }
+.row.folded .f button { opacity: 1; transform: rotate(-90deg); }
+.out:hover .row .f button, .out:focus-visible .row .f button { opacity: .7; }
+.row .t { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.ind { display: inline-block; width: 2ch; height: var(--row); vertical-align: top; box-shadow: inset 1px 0 0 var(--guide); }
+.row:hover, .row.active { background: var(--hover); }
+.row.active .n { color: var(--fg); }
+.out.focus .row { opacity: .22; }
+.out.focus .row.active { opacity: 1; background: var(--active); }
+.out.focus .row.stmt:not(.active) { opacity: .92; }
+.out.focus .row.near:not(.stmt) { opacity: .4; }
+.placeholder-row .t { color: var(--faint); font-style: italic; }
+.placeholder-row .t button { border: 1px dashed var(--line2); background: none; color: var(--muted); border-radius: 5px; padding: 0 8px; cursor: pointer; font: inherit; font-style: normal; }
+.row.linked { background: color-mix(in srgb, var(--type) 9%, transparent); }
+.row.linked .n { color: var(--type); }
+
+.k  { color: var(--kw); }
+.ng { color: var(--neg); font-weight: 500; }
+.s  { color: var(--str); }
+.nu { color: var(--num); }
+.ty { color: var(--type); }
+.ac { color: var(--type); font-weight: 600; }
+.c  { color: var(--com); font-style: italic; }
+.p  { color: var(--muted); }
+.u  { color: var(--type); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--type) 40%, transparent); text-underline-offset: 3px; }
+.h  { font-weight: 600; color: var(--fg); }
+.h .hash { color: var(--kw); font-weight: 500; }
+.li { color: var(--faint); }
+.plain .k, .plain .ng, .plain .s, .plain .nu, .plain .ty, .plain .ac, .plain .u { color: inherit; font-weight: inherit; text-decoration: none; }
+.empty { padding: 24px 28px; color: var(--faint); font: 13.5px/1.7 var(--mono); }
+
+footer {
+  display: flex; align-items: center; gap: 16px; padding: 0 16px; border-top: 1px solid var(--line);
+  font: 12px var(--mono); color: var(--faint); white-space: nowrap; overflow: hidden;
+}
+footer .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--str); display: inline-block; margin-right: 7px; vertical-align: 1px; }
+footer .right { margin-left: auto; display: flex; gap: 16px; font-variant-numeric: tabular-nums; }
+footer kbd { font: inherit; color: var(--muted); }
+.hint { opacity: 0; transition: opacity 150ms ease; }
+body.out-focused .hint { opacity: 1; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .enter { animation: enter 420ms var(--ease-out) both; }
+  .enter:nth-child(2) { animation-delay: 60ms; }
+  @keyframes enter { from { opacity: 0; transform: translateY(6px); } }
+}
+
+@media (max-width: 860px) {
+  body { grid-template-rows: auto 1fr 30px; }
+  header { flex-wrap: wrap; padding: 10px 12px; row-gap: 8px; }
+  .brand .tag, .brand .slash { display: none; }
+  .controls { width: 100%; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+  .seg button { padding: 0 8px; font-size: 12.5px; }
+  #focusBtn .txt { display: none; }
+  .editor { --in-pad: 14px 16px 16px; }
+  .row { grid-template-columns: 40px 18px minmax(0, 1fr); padding-right: 14px; }
+  .out { padding-bottom: 30vh; }
+  footer .hide-sm { display: none; }
+}
+@media (max-width: 600px) {
+  header { flex-wrap: nowrap; }
+  .controls { width: auto; flex-wrap: nowrap; }
+  header .seg { display: none; }
+}
+
+.pop {
+  position: fixed; z-index: 20; padding: 12px; border-radius: 10px; min-width: 240px;
+  background: var(--panel); border: 1px solid var(--line2); box-shadow: 0 12px 40px rgba(0,0,0,.35);
+  transform-origin: var(--origin, top right);
+  transition: opacity 150ms ease, transform 180ms var(--ease-out);
+}
+.pop[hidden] { display: block; visibility: hidden; opacity: 0; transform: scale(.96); pointer-events: none; }
+.pop-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.pop-row + .pop-row { margin-top: 10px; }
+.pop-label { color: var(--muted); font-size: 12.5px; }
+.seg .sz-s { font-size: 11px; } .seg .sz-m { font-size: 13px; } .seg .sz-l { font-size: 15px; } .seg .sz-xl { font-size: 17px; }
+.seg .ls-wide { letter-spacing: .06em; word-spacing: .18em; } .seg .ls-wider { letter-spacing: .12em; word-spacing: .36em; }
+.seg .sz-s, .seg .sz-m, .seg .sz-l, .seg .sz-xl { width: 32px; padding: 0; font-weight: 500; }
+.legend { width: 320px; }
+.legend ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
+.legend li { display: grid; grid-template-columns: 132px 1fr; gap: 10px; align-items: baseline; font-size: 12.5px; color: var(--muted); }
+.legend code { font: 12.5px var(--mono); color: var(--fg); white-space: nowrap; }
+.legend .lg-ind { display: inline-block; width: 2ch; height: 1.2em; vertical-align: -3px; box-shadow: inset 1px 0 0 var(--faint); }
+.legend p { margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--faint); line-height: 1.5; }
+.pop-note { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line); color: var(--faint); font: 11.5px var(--mono); display: flex; align-items: center; gap: 7px; }
+
+.drop {
+  position: absolute; inset: 10px; z-index: 15; border: 1.5px dashed var(--faint); border-radius: 12px;
+  display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 82%, transparent);
+  opacity: 0; pointer-events: none; transition: opacity 150ms ease;
+}
+.drop.show { opacity: 1; }
+.drop-card { display: grid; gap: 4px; text-align: center; }
+.drop-card b { font-size: 15px; font-weight: 600; }
+.drop-card span { color: var(--muted); font: 12.5px var(--mono); }
+.toast {
+  position: fixed; left: 50%; bottom: 44px; z-index: 30; translate: -50% 0;
+  padding: 8px 12px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line2);
+  font: 12.5px var(--mono); color: var(--fg); box-shadow: 0 8px 30px rgba(0,0,0,.3);
+  opacity: 0; transform: translateY(6px); pointer-events: none; transition: opacity 180ms ease, transform 220ms var(--ease-out);
+}
+.toast.show { opacity: 1; transform: none; }
+.toast.err { color: var(--neg); }
+
+.empty-in { position: absolute; inset: 0; z-index: 2; display: grid; place-content: center; gap: 14px; padding: 24px; text-align: center; pointer-events: none; }
+.empty-in[hidden] { display: none; }
+.empty-actions { display: flex; gap: 10px; justify-content: center; }
+.big {
+  pointer-events: auto; height: 44px; padding: 0 18px; border-radius: 10px; border: 1px solid transparent;
+  display: inline-flex; align-items: center; gap: 8px; font: 500 14px var(--sans); cursor: pointer;
+  background: var(--fg); color: var(--bg); transition: transform 160ms var(--ease-out);
+}
+.big svg { width: 16px; height: 16px; }
+.big:active { transform: scale(.97); }
+.big.ghost { background: transparent; color: var(--fg); border-color: var(--line2); }
+.empty-in p { margin: 0; color: var(--faint); font: 12px/1.7 var(--mono); }
+.editor.is-empty textarea::placeholder { color: transparent; }
+
+.m-only, .mbar { display: none; }
+.jump[hidden] { display: none; }
+@media (max-width: 700px) {
+  body { grid-template-rows: auto minmax(0, 1fr) auto; }
+  footer { display: none; }
+  header { padding-top: max(10px, env(safe-area-inset-top)); padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+  #focusBtn, #textBtn { display: none; }
+  .m-only { display: inline-flex; align-items: center; }
+  body[data-view="text"] { --dv: 0; }
+  body, body[data-view="read"] { --dv: 1; }
+  main { grid-template-columns: 100% 100%; grid-template-rows: minmax(0, 1fr); overflow: hidden; }
+  .pane + .pane { border-left: 0; }
+  .pane { transform: translateX(calc(var(--dv) * -100%)); transition: transform 320ms var(--ease-drawer); touch-action: pan-y; grid-template-rows: 44px minmax(0, 1fr); }
+  body.dragging .pane, body.dragging .mswitch::before { transition: none; }
+  .tab { padding: 0 6px 0 14px; }
+  .tab .clear { min-height: 44px; padding: 0 9px; }
+  .row .f button { position: relative; }
+  .row .f button::after { content: ""; position: absolute; inset: -10px -6px; }
+  .mbar {
+    display: flex; align-items: center; gap: 8px; z-index: 5;
+    padding: 8px max(12px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    border-top: 1px solid var(--line); background: var(--bg);
+  }
+  .mbar .btn.icon { width: 44px; height: 44px; flex: none; }
+  .mbar .btn.icon svg { width: 18px; height: 18px; }
+  .mswitch { position: relative; flex: 1; display: grid; grid-template-columns: 1fr 1fr; height: 44px; padding: 0; border-radius: 12px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
+  .mswitch::before {
+    content: ""; position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc(50% - 3px); border-radius: 9px;
+    background: var(--line2); transform: translateX(calc(var(--dv) * 100%)); transition: transform 320ms var(--ease-drawer);
+  }
+  .mswitch button { position: relative; z-index: 1; height: 100%; border: 0; background: none; color: var(--muted); font: 500 14px var(--sans); cursor: pointer; }
+  .mswitch button[aria-pressed="true"] { color: var(--fg); }
+  .jump {
+    position: fixed; left: 50%; z-index: 25; height: 40px; padding: 0 16px; border-radius: 999px; border: 0;
+    background: var(--fg); color: var(--bg); font: 500 14px var(--sans); box-shadow: 0 8px 30px rgba(0,0,0,.35);
+    opacity: 0; transform: translate(-50%, 8px); transition: opacity 160ms ease, transform 220ms var(--ease-out);
+  }
+  .jump.show { opacity: 1; transform: translate(-50%, 0); }
+  .toast { bottom: calc(76px + env(safe-area-inset-bottom)); }
+  .pop { --origin: bottom right; }
+  .legend { width: min(320px, calc(100vw - 24px)); }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="var(--fg)"/><path d="M8 10h10M11 16h13M11 22h8" stroke="var(--bg)" stroke-width="2.4" stroke-linecap="round"/></svg>
+    <b>codeshape-re</b><span class="slash">/</span><span class="tag">read prose like code</span>
+  </div>
+  <div class="spacer"></div>
+  <div class="controls">
+    <div class="seg" role="group" aria-label="Line width">
+      <button data-w="40" aria-pressed="false">Narrow</button>
+      <button data-w="56" aria-pressed="true">Normal</button>
+      <button data-w="76" aria-pressed="false">Wide</button>
+    </div>
+    <button class="btn" id="focusBtn" aria-pressed="false" title="Focus mode: dim everything but the current sentence (f)">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2"/></svg><span class="txt">Focus</span>
+    </button>
+    <button class="btn icon" id="textBtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="textPop" title="Text size and spacing">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 13 5 3.5 8.5 13M2.8 9.7h4.4M10 13l2.2-6 2.3 6M10.7 11.2h3.1"/></svg>
+    </button>
+    <button class="btn icon" id="hlBtn" aria-pressed="true" title="Syntax colors">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M5.5 4 2 8l3.5 4M10.5 4 14 8l-3.5 4"/></svg>
+    </button>
+    <button class="btn icon" id="themeBtn" title="Toggle theme">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v11A5.5 5.5 0 0 0 8 2.5Z" fill="currentColor"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="main">
+  <section class="pane enter" aria-label="Input">
+    <div class="tab">
+      <span class="file"><i class="dot-in"></i><span id="inName">input.txt</span></span>
+      <span class="meta" id="inMeta"></span>
+      <button class="clear" id="openBtn" title="Open a .txt or .md file (or drop one anywhere)">open</button>
+      <button class="clear" id="clearBtn" title="Clear">clear</button>
+      <input type="file" id="fileInput" accept=".txt,.text,.md,.markdown,text/plain,text/markdown" hidden>
+    </div>
+    <div class="editor">
+      <div class="backdrop" id="backdrop" aria-hidden="true"></div>
+      <textarea id="input" spellcheck="false" placeholder="Paste a wall of text, or drop a .txt or .md file…" aria-label="Text to reshape"></textarea>
+      <div class="empty-in" id="emptyIn" hidden>
+        <div class="empty-actions">
+          <button class="big" id="pasteBtn"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3" width="9" height="11" rx="1.5"/><path d="M6 3V2h4v1"/></svg>Paste</button>
+          <button class="big ghost" id="openBtn2"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5v8h11v-6.5H8L6.5 4.5z"/></svg>Open file</button>
+        </div>
+        <p>.txt · .md<br>Runs in your browser · nothing is sent anywhere</p>
+      </div>
+    </div>
+  </section>
+  <section class="pane enter" aria-label="Output">
+    <div class="tab">
+      <span class="file"><i class="dot-out"></i>output.prose</span>
+      <span class="meta" id="outMeta"></span>
+      <button class="clear m-only" id="editBtn" title="Back to your text">edit</button>
+      <button class="clear" id="legendBtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="legendPop" title="What the colors mean">colors</button>
+    </div>
+    <div class="out" id="out" tabindex="0" aria-label="Reshaped text. Use j and k to move between lines, f for focus mode, z to fold a paragraph."></div>
+  </section>
+  <div class="drop" id="drop" aria-hidden="true"><div class="drop-card"><b>Drop to open</b><span>.txt · .md, read on your device</span></div></div>
+</main>
+
+<footer>
+  <span><span class="dot"></span>Runs in your browser · nothing is sent anywhere</span>
+  <span class="hint hide-sm"><kbd>j</kbd>/<kbd>k</kbd> move · <kbd>f</kbd> focus · <kbd>z</kbd> fold</span>
+  <span class="right" id="status"></span>
+</footer>
+
+<nav class="mbar" aria-label="View and reading controls">
+  <div class="mswitch" role="group" aria-label="Show">
+    <button data-view="text" aria-pressed="false">Text</button>
+    <button data-view="read" aria-pressed="true">Read</button>
+  </div>
+  <button class="btn icon" id="mFocus" aria-pressed="false" title="Focus mode">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2"/></svg>
+  </button>
+  <button class="btn icon" id="mText" aria-haspopup="dialog" aria-expanded="false" aria-controls="textPop" title="Text size and spacing">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 13 5 3.5 8.5 13M2.8 9.7h4.4M10 13l2.2-6 2.3 6M10.7 11.2h3.1"/></svg>
+  </button>
+</nav>
+<button class="jump" id="jump" hidden></button>
+
+<div class="pop" id="textPop" role="dialog" aria-label="Text size and spacing" hidden>
+  <div class="pop-row">
+    <span class="pop-label">Size</span>
+    <div class="seg" role="group" aria-label="Text size" id="sizeSeg">
+      <button data-size="s" aria-pressed="false" class="sz-s" title="Small">A</button>
+      <button data-size="m" aria-pressed="true" class="sz-m" title="Medium">A</button>
+      <button data-size="l" aria-pressed="false" class="sz-l" title="Large">A</button>
+      <button data-size="xl" aria-pressed="false" class="sz-xl" title="Extra large">A</button>
+    </div>
+  </div>
+  <div class="pop-row">
+    <span class="pop-label">Spacing</span>
+    <div class="seg" role="group" aria-label="Line spacing" id="spaceSeg">
+      <button data-space="compact" aria-pressed="false">Compact</button>
+      <button data-space="normal" aria-pressed="true">Normal</button>
+      <button data-space="relaxed" aria-pressed="false">Relaxed</button>
+    </div>
+  </div>
+  <div class="pop-row">
+    <span class="pop-label">Letters</span>
+    <div class="seg" role="group" aria-label="Letter spacing" id="lettersSeg">
+      <button data-letters="normal" aria-pressed="true">Normal</button>
+      <button data-letters="wide" aria-pressed="false" class="ls-wide">Wide</button>
+      <button data-letters="wider" aria-pressed="false" class="ls-wider">Wider</button>
+    </div>
+  </div>
+  <p class="pop-note"><span class="dot"></span>Runs in your browser · nothing is sent anywhere</p>
+</div>
+
+<div class="pop legend" id="legendPop" role="dialog" aria-label="What the colors mean" hidden>
+  <ul>
+    <li><code><span class="k">and</span> <span class="k">but</span> <span class="k">because</span></code><span>joins or qualifies a clause</span></li>
+    <li><code><span class="ng">not</span> <span class="ng">never</span></code><span>flips the meaning: don't miss it</span></li>
+    <li><code><span class="ty">Names</span> <span class="ac">ADHD</span></code><span>names and acronyms</span></li>
+    <li><code><span class="nu">120</span> <span class="nu">3.5%</span></code><span>numbers</span></li>
+    <li><code><span class="s">"quoted"</span></code><span>quotes</span></li>
+    <li><code><span class="c">(an aside)</span></code><span>parenthetical, on its own line</span></li>
+    <li><code><span class="lg-ind"></span>indented</code><span>a clause inside the sentence above</span></li>
+  </ul>
+  <p>Hover a line to find its sentence on the left. Click in your text to find it on the right.</p>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+/**
+ * codeshape-re: a clean reimplementation of the codeshape prose reshaper.
+ * Rules were recovered from the public client-side app at codeshape.vercel.app
+ * (Josh Oynick). This file is original code, not a paste of the site's script.
+ */
+
+const SUBORD = new Set(
+  "because since although though while whereas unless until if when whenever which who whom whose where before after once".split(" ")
+);
+const COORD = new Set("and but or so yet nor".split(" "));
+const ADVERB = new Set(
+  "however therefore thus also instead otherwise meanwhile then still besides moreover furthermore anyway".split(" ")
+);
+const NEG = new Set(
+  "not no never nor none nothing nobody nowhere cannot can't won't don't doesn't didn't isn't aren't wasn't weren't shouldn't wouldn't couldn't haven't hasn't hadn't without".split(" ")
+);
+const SOFT = new Set("that to of in on for with about from into by as than like".split(" "));
+const ABBR = /(?:\b(?:e\.g|i\.e|etc|vs|mr|mrs|ms|dr|st|jr|sr|inc|ltd|co|approx|fig|no|vol|u\.s|a\.m|p\.m|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\.)$/i;
+
+const LIST_RE = /^\s*(?:[-*•‣▪◦]|\d{1,3}[.)])\s+\S/;
+const LIST_MARK_RE = /^\s*(?:[-*•‣▪◦]|\d{1,3}[.)])\s+/;
+const NUM_MARK_RE = /^\s*(\d{1,3}[.)])/;
+
+const DEFAULT_WIDTH = 56;
+const WIDTHS = { narrow: 40, normal: 56, wide: 76 };
+
+function escapeHtml(s) {
+  return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+/** Lowercase, normalize curly apostrophes, strip leading/trailing punctuation. */
+function bareWord(word) {
+  return word
+    .toLowerCase()
+    .replace(/\u2019/g, "'")
+    .replace(/^[^a-z]+|[^a-z']+$/g, "");
+}
+
+/**
+ * Split a paragraph into sentences. A split happens after . ! ? or ellipsis,
+ * plus any trailing quotes or brackets, when the next token starts with a
+ * capital letter or a digit (optionally after an opening quote or bracket).
+ * Abbreviations (Dr., e.g., U.S., 3:30 p.m.) and single-letter initials (J.)
+ * do not end a sentence.
+ */
+function splitSentences(text) {
+  const parts = text.split(/(?<=[.!?\u2026]["\u201D\u2019')\]]*)\s+(?=["\u201C\u2018(\[]?[A-Z0-9])/);
+  const out = [];
+  for (const part of parts) {
+    const prev = out[out.length - 1];
+    if (out.length && (ABBR.test(prev) || /\b[A-Z]\.$/.test(prev))) out[out.length - 1] += " " + part;
+    else out.push(part);
+  }
+  return out.map((s) => s.trim()).filter(Boolean);
+}
+
+/**
+ * Pull long parentheticals out as their own comment chunks.
+ * Only the outermost balanced (...) pairs are candidates. If the text inside
+ * the parens is shorter than 14 characters, it stays inline. Unmatched parens
+ * stay as ordinary text. A leftover run of punctuation after a comment is
+ * glued back onto the previous chunk.
+ */
+function splitChunks(sentence) {
+  const pairs = [];
+  const stack = [];
+  for (let i = 0; i < sentence.length; i++) {
+    if (sentence[i] === "(") stack.push(i);
+    else if (sentence[i] === ")" && stack.length) pairs.push([stack.pop(), i + 1]);
+  }
+  pairs.sort((a, b) => a[0] - b[0]);
+  const groups = [];
+  for (const pr of pairs) {
+    if (!groups.length || pr[0] >= groups[groups.length - 1][1]) groups.push(pr);
+  }
+  const res = [];
+  let last = 0;
+  for (const [start, end] of groups) {
+    if (end - start - 2 < 14) continue;
+    const before = sentence.slice(last, start).trim();
+    if (before) res.push({ text: before, comment: false });
+    res.push({ text: sentence.slice(start, end), comment: true });
+    last = end;
+  }
+  const rest = sentence.slice(last).trim();
+  if (rest) res.push({ text: rest, comment: false });
+  return res.flatMap((chunk, i) => {
+    if (!chunk.comment && /^[.,;:!?]+$/.test(chunk.text) && i) {
+      res[i - 1].text += chunk.text;
+      return [];
+    }
+    return [chunk];
+  });
+}
+
+/**
+ * Break a chunk into clause segments with an indent depth (0-2).
+ * A new segment starts before a joiner (because, and, however, ...) when the
+ * current segment is long enough (24 chars for and/but/or/so/yet/nor, 14
+ * otherwise) and at least 14 characters remain. Subordinators nest one level
+ * deeper (capped at 2). Coordinators and sentence adverbs sit at level 1.
+ * A comma, colon, semicolon, or dash can also start a new level-1 segment
+ * once the current one is at least 18 characters and 12 remain.
+ * A lone em/en dash is attached to the previous word as an em dash.
+ * Trailing segments shorter than 10 characters are merged back.
+ */
+function splitClauses(text) {
+  const words = text.split(/\s+/).filter(Boolean);
+  const segs = [];
+  let cur = [];
+  let curLen = 0;
+  let depth = 0;
+  let nextDepth = 0;
+  const total = text.length;
+  let consumed = 0;
+  const flush = () => {
+    if (!cur.length) return;
+    segs.push({ text: cur.join(" "), depth });
+    depth = nextDepth;
+    cur = [];
+    curLen = 0;
+  };
+  for (const word of words) {
+    const b = bareWord(word);
+    const remaining = total - consumed;
+    const isJoiner = SUBORD.has(b) || COORD.has(b) || ADVERB.has(b);
+    if (cur.length && isJoiner && curLen >= (COORD.has(b) ? 24 : 14) && remaining >= 14) {
+      nextDepth = SUBORD.has(b) ? Math.min(Math.max(depth, 0) + 1, 2) : 1;
+      flush();
+    }
+    cur.push(word);
+    curLen += word.length + 1;
+    consumed += word.length + 1;
+    if (/[,;:]$|[—–]$/.test(word) && curLen >= 18 && total - consumed >= 12) {
+      nextDepth = Math.max(depth, 1);
+      flush();
+    } else if (word === "—" || word === "–") {
+      cur.pop();
+      if (cur.length) cur[cur.length - 1] += " —";
+      nextDepth = Math.max(depth, 1);
+      flush();
+    }
+  }
+  flush();
+  for (let i = segs.length - 1; i > 0; i--) {
+    if (segs[i].text.length < 10) {
+      segs[i - 1].text += " " + segs[i].text;
+      segs.splice(i, 1);
+    }
+  }
+  return segs;
+}
+
+/**
+ * Greedy word wrap. If the last few words of a line include a soft word
+ * (that, to, of, in, ...), break before the rightmost one so the preposition
+ * starts the next line. The first word of a line is never a break point.
+ */
+function wrapLine(text, width) {
+  if (text.length <= width) return [text];
+  const words = text.split(" ");
+  const lines = [];
+  let line = [];
+  for (const word of words) {
+    if (line.length && (line.join(" ") + " " + word).length > width) {
+      let cut = line.length;
+      for (let k = line.length - 1; k >= Math.max(1, line.length - 3); k--) {
+        if (SOFT.has(bareWord(line[k]))) {
+          cut = k;
+          break;
+        }
+      }
+      lines.push(line.slice(0, cut).join(" "));
+      line = line.slice(cut);
+    }
+    line.push(word);
+  }
+  if (line.length) lines.push(line.join(" "));
+  return lines;
+}
+
+/**
+ * Syntax-like highlighting. Binders (and, because, however) are keywords,
+ * negations are flagged, mid-sentence Capitalized words are names, 2+ letter
+ * ALLCAPS tokens are acronyms, numbers and quotes and URLs get their own
+ * classes. The first real token of a sentence is not treated as a name.
+ */
+function highlight(text, sentenceStart) {
+  const RE =
+    /(https?:\/\/[^\s)]+)|(\u201C[^\u201D]{1,240}\u201D|"[^"\n]{1,240}"|\u2018[^\u2019]{1,240}\u2019)|([$€£]?\d+(?:[.,:]\d+)*(?:%|k|K|m|M|bn|B|x|st|nd|rd|th|s)?)|([A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ0-9'\u2019\-]*\*?)|(\s+)|([^\sA-Za-zÀ-ÖØ-öø-ÿ0-9]+)/g;
+  let html = "";
+  let first = sentenceStart;
+  let m;
+  while ((m = RE.exec(text))) {
+    const [tok, url, str, num, word, ws, punct] = m;
+    if (url) html += `<span class="u">${escapeHtml(url)}</span>`;
+    else if (str) html += `<span class="s">${escapeHtml(str)}</span>`;
+    else if (num) html += `<span class="nu">${escapeHtml(num)}</span>`;
+    else if (word) {
+      const b = bareWord(word);
+      let cls = "";
+      if (NEG.has(b)) cls = "ng";
+      else if (SUBORD.has(b) || COORD.has(b) || ADVERB.has(b)) cls = "k";
+      else if (/^[A-Z]{2,}\*?$/.test(word.replace(/['\u2019]s$/, ""))) cls = "ac";
+      else if (/^[A-Z][a-z]/.test(word) && !first && word !== "I") cls = "ty";
+      html += cls ? `<span class="${cls}">${escapeHtml(word)}</span>` : escapeHtml(word);
+    } else if (ws) html += ws;
+    else if (punct) html += `<span class="p">${escapeHtml(punct)}</span>`;
+    if (url || str || num || word) first = false;
+  }
+  return html;
+}
+
+function isListLine(line) {
+  return LIST_RE.test(line);
+}
+
+function looksLikeHeading(text, group, groups, blocks) {
+  if (group.kind === "md-h") return true;
+  return (
+    !group.cont &&
+    groups.length === 1 &&
+    group.kind === "prose" &&
+    blocks.length > 1 &&
+    text.length <= 70 &&
+    !/[.!?,;:\u2026"\u201D)]$/.test(text) &&
+    text.split(/\s+/).length <= 10
+  );
+}
+
+/**
+ * Turn a wall of prose into rows: { para, indent, html, plain, kind, sid }.
+ * Also returns word/paragraph/sentence counts and the source text of each
+ * sentence id, so a UI can jump between the input and the shaped lines.
+ */
+function reshape(input, maxLen = DEFAULT_WIDTH) {
+  const rows = [];
+  const sidText = [];
+  let para = -1;
+  let sid = 0;
+  const blocks = input
+    .replace(/\r\n?/g, "\n")
+    .split(/\n\s*\n/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+  const add = (row) => rows.push(Object.assign({ sid }, row));
+  const stats = {
+    paragraphs: 0,
+    sentences: 0,
+    words: (input.match(/\S+/g) || []).length,
+  };
+
+  blocks.forEach((block) => {
+    const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
+    const groups = [];
+    const joinable = (prev) => prev.length >= 40 && !/[.!?:;\u2026"\u201D)\]]$/.test(prev);
+    for (const line of lines) {
+      const kind = isListLine(line) ? "list" : /^#{1,6}\s/.test(line) ? "md-h" : "prose";
+      const g = groups[groups.length - 1];
+      if (kind === "prose" && g && g.kind === "prose" && joinable(g.last)) {
+        g.text += " " + line;
+        g.last = line;
+      } else if (kind === "list" && g && g.kind === "list") {
+        g.items.push(line);
+      } else {
+        groups.push({
+          kind,
+          text: line,
+          items: [line],
+          last: line,
+          cont: kind === "prose" && !!g && g.kind === "prose",
+        });
+      }
+    }
+    for (const g of groups) {
+      if (!g.cont) {
+        if (rows.length) add({ para: -1, indent: 0, html: "", plain: "", kind: "blank" });
+        para++;
+        stats.paragraphs++;
+      }
+      if (looksLikeHeading(g.text, g, groups, blocks)) {
+        const t = g.text.replace(/^#{1,6}\s+/, "");
+        sid++;
+        sidText[sid] = t;
+        add({
+          para,
+          indent: 0,
+          kind: "heading",
+          plain: "# " + t,
+          html: `<span class="h"><span class="hash">#</span> ${escapeHtml(t)}</span>`,
+        });
+        continue;
+      }
+      if (g.kind === "list") {
+        for (const raw of g.items) {
+          const item = raw.replace(LIST_MARK_RE, "");
+          const marker = (raw.match(NUM_MARK_RE) || [, "-"])[1];
+          sid++;
+          sidText[sid] = item;
+          wrapLine(item, maxLen - 4).forEach((ln, i) =>
+            add({
+              para,
+              indent: i ? 2 : 1,
+              kind: "list",
+              plain: (i ? "" : marker + " ") + ln,
+              html: (i ? "" : `<span class="li">${escapeHtml(marker)}</span> `) + highlight(ln, i === 0),
+            })
+          );
+          stats.sentences++;
+        }
+        continue;
+      }
+      for (const sentence of splitSentences(g.text)) {
+        stats.sentences++;
+        sid++;
+        sidText[sid] = sentence;
+        if (sentence.length <= maxLen) {
+          add({ para, indent: 0, kind: "prose", plain: sentence, html: highlight(sentence, true) });
+          continue;
+        }
+        let firstSeg = true;
+        let lastDepth = 0;
+        for (const ch of splitChunks(sentence)) {
+          if (ch.comment) {
+            const d = Math.min(lastDepth + 1, 3);
+            wrapLine(ch.text, maxLen - d * 2).forEach((ln) =>
+              add({ para, indent: d, kind: "comment", plain: ln, html: `<span class="c">${escapeHtml(ln)}</span>` })
+            );
+            continue;
+          }
+          for (const seg of splitClauses(ch.text)) {
+            const d = firstSeg ? 0 : Math.max(1, seg.depth);
+            wrapLine(seg.text, maxLen - d * 2).forEach((ln, i) =>
+              add({
+                para,
+                indent: d + (i ? 1 : 0),
+                kind: "prose",
+                plain: ln,
+                html: highlight(ln, firstSeg && i === 0),
+              })
+            );
+            lastDepth = d;
+            firstSeg = false;
+          }
+        }
+      }
+    }
+  });
+  return { rows, stats, sidText };
+}
+
+/** Map each sentence back onto character ranges in the original input. */
+function locateSpans(src, texts) {
+  let norm = "";
+  const map = [];
+  let space = false;
+  for (let i = 0; i < src.length; i++) {
+    if (/\s/.test(src[i])) {
+      if (!space && norm) {
+        norm += " ";
+        map.push(i);
+      }
+      space = true;
+    } else {
+      norm += src[i];
+      map.push(i);
+      space = false;
+    }
+  }
+  const spans = [];
+  let cur = 0;
+  texts.forEach((t, sid) => {
+    const n = (t || "").replace(/\s+/g, " ").trim();
+    if (!n) return;
+    let k = norm.indexOf(n, cur);
+    let len = n.length;
+    if (k < 0) {
+      len = Math.min(24, n.length);
+      k = norm.indexOf(n.slice(0, len), cur);
+    }
+    if (k < 0) return;
+    spans[sid] = { start: map[k], end: map[Math.min(norm.length, k + len) - 1] + 1 };
+    cur = k + len;
+  });
+  return spans;
+}
+
+function toPlain(rows) {
+  return rows.map((r) => "  ".repeat(r.indent) + r.plain).join("\n");
+}
+
+/** Light markdown cleanup used when opening a .md file. */
+function cleanMarkdown(t) {
+  return t
+    .replace(/^---\n[\s\S]*?\n---\n/, "")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/(\*\*|__)(.+?)\1/g, "$2")
+    .replace(/`([^`\n]+)`/g, "$1")
+    .replace(/^>\s?/gm, "")
+    .replace(/^\s*([-*_])(\s*\1){2,}\s*$/gm, "");
+}
+
+const ANSI = {
+  k: "\x1b[35m",
+  ng: "\x1b[31m",
+  s: "\x1b[32m",
+  nu: "\x1b[33m",
+  ty: "\x1b[34m",
+  ac: "\x1b[1;34m",
+  c: "\x1b[2;3m",
+  p: "\x1b[2m",
+  u: "\x1b[34;4m",
+  h: "\x1b[1m",
+  hash: "\x1b[35m",
+  li: "\x1b[2m",
+  reset: "\x1b[0m",
+};
+
+function htmlToAnsi(html) {
+  return html
+    .replace(/<span class="(\w+)">/g, (_, cls) => ANSI[cls] || "")
+    .replace(/<\/span>/g, ANSI.reset)
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"');
+}
+
+function toAnsi(rows) {
+  return rows
+    .map((r) => "  ".repeat(r.indent) + (r.html ? htmlToAnsi(r.html) : r.plain))
+    .join("\n");
+}
+
+function toNumbered(rows, { color = false } = {}) {
+  const width = String(Math.max(rows.length, 1)).length;
+  return rows
+    .map((r, i) => {
+      const n = String(i + 1).padStart(width);
+      const body = color && r.html ? htmlToAnsi(r.html) : r.plain;
+      return `${n}  ${"  ".repeat(r.indent)}${body}`;
+    })
+    .join("\n");
+}
+
+window.Codeshape = {
+  DEFAULT_WIDTH, WIDTHS, escapeHtml, bareWord, splitSentences, splitChunks,
+  splitClauses, wrapLine, highlight, reshape, locateSpans, toPlain, cleanMarkdown
+};
+
+</script>
+<script>
+(() => {
+  const { reshape, locateSpans, toPlain, cleanMarkdown, escapeHtml } = window.Codeshape;
+  const $ = (s) => document.querySelector(s);
+  const input = $("#input"), out = $("#out"), backdrop = $("#backdrop");
+  const KEY = "codeshape-re:v1";
+  const SAMPLE = `Why code is easier to read
+
+Code is shaped for scanning. Every statement gets its own line, related ideas are indented together, and the important words (keywords, names, numbers) are colored so your eyes can find them in a fraction of a second. Prose does the opposite: it packs 120 words into a single gray block and asks you to hold the whole thing in working memory.
+
+codeshape borrows the first trick and applies it to the second. Sentences become statements, clauses that start with "because" or "but" step in one level, and words like not and never are flagged in pink so you never miss the one word that flips a sentence's meaning.`;
+
+  const state = Object.assign(
+    { text: SAMPLE, width: 56, hl: true, focus: false, size: "m", space: "normal", letters: "normal",
+      theme: matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark" },
+    JSON.parse(localStorage.getItem(KEY) || "{}")
+  );
+  const folded = new Set();
+  const coarse = matchMedia("(pointer: coarse)");
+  let model = { rows: [], stats: {} }, active = -1, linkedSid = -1, charW = 0, lastFit = 0, view = "read";
+
+  const save = () => localStorage.setItem(KEY, JSON.stringify({
+    text: input.value, width: state.width, hl: state.hl, focus: state.focus,
+    theme: state.theme, size: state.size, space: state.space, letters: state.letters
+  }));
+
+  const SIZES = { s: [12.5, 14], m: [13.5, 15.5], l: [15, 17], xl: [17, 19] };
+  const SPACING = { compact: 0.86, normal: 1, relaxed: 1.24 };
+  const LETTERS = { normal: [0, 0], wide: [0.06, 0.18], wider: [0.12, 0.36] };
+
+  function applyText() {
+    if (!SIZES[state.size]) state.size = "m";
+    if (!SPACING[state.space]) state.space = "normal";
+    if (!LETTERS[state.letters]) state.letters = "normal";
+    const [o, i] = SIZES[state.size], k = SPACING[state.space], root = document.documentElement.style;
+    root.setProperty("--out-fs", o + "px");
+    root.setProperty("--row", Math.round(o * 1.78 * k) + "px");
+    root.setProperty("--in-fs", i + "px");
+    root.setProperty("--in-lh", (1.75 * k).toFixed(2));
+    root.setProperty("--ls", LETTERS[state.letters][0] + "em");
+    root.setProperty("--ws", LETTERS[state.letters][1] + "em");
+    document.querySelectorAll("#lettersSeg button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.letters === state.letters)));
+    document.querySelectorAll("#sizeSeg button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.size === state.size)));
+    document.querySelectorAll("#spaceSeg button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.space === state.space)));
+    charW = 0;
+  }
+
+  function fitWidth() {
+    if (!charW) {
+      const m = document.createElement("span");
+      m.style.cssText = "position:absolute;visibility:hidden;white-space:pre";
+      m.textContent = "000 ".repeat(25);
+      out.append(m);
+      charW = m.getBoundingClientRect().width / 100;
+      m.remove();
+    }
+    const row = out.querySelector(".row");
+    const gutter = row
+      ? parseFloat(getComputedStyle(row).gridTemplateColumns.split(" ").slice(0, 2).reduce((a, b) => a + parseFloat(b), 0)) + 28
+      : 106;
+    return charW ? Math.max(24, Math.floor((out.clientWidth - gutter) / charW) - 1) : state.width;
+  }
+
+  function render() {
+    lastFit = fitWidth();
+    model = reshape(input.value, Math.min(state.width, lastFit));
+    model.spans = locateSpans(input.value, model.sidText);
+    linkedSid = -1;
+    paintBackdrop(-1);
+    const { rows, stats } = model;
+    if (!rows.length) {
+      out.innerHTML = `<div class="empty">// paste something on the left<br>// it shows up here, shaped like code</div>`;
+      updateMeta();
+      return;
+    }
+    const chev = `<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5 6 7.5l3-3"/></svg>`;
+    let html = "", n = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const firstOfPara = r.para >= 0 && (i === 0 || rows[i - 1].para !== r.para);
+      n++;
+      if (r.para >= 0 && folded.has(r.para) && !firstOfPara) {
+        if (rows[i - 1].para === r.para && (i < 2 || rows[i - 2].para !== r.para)) {
+          let hidden = 0;
+          for (let j = i; j < rows.length && rows[j].para === r.para; j++) hidden++;
+          html += `<div class="row placeholder-row" data-p="${r.para}"><span class="n"></span><span class="f"></span><span class="t"><span class='ind'></span><button data-unfold="${r.para}">⋯ ${hidden} more line${hidden > 1 ? "s" : ""}</button></span></div>`;
+        }
+        continue;
+      }
+      const multi = firstOfPara && rows[i + 1] && rows[i + 1].para === r.para;
+      html += `<div class="row${folded.has(r.para) && firstOfPara ? " folded" : ""}" data-i="${i}" data-p="${r.para}"${r.kind === "blank" ? "" : ` data-s="${r.sid}"`}>` +
+        `<span class="n">${n}</span><span class="f">${multi ? `<button data-fold="${r.para}" aria-label="Fold paragraph">${chev}</button>` : ""}</span>` +
+        `<span class="t">${"<span class='ind'></span>".repeat(r.indent)}${r.html}</span></div>`;
+    }
+    out.innerHTML = html;
+    out.classList.toggle("plain", !state.hl);
+    setActive(Math.min(active, rows.length - 1), false);
+    updateMeta();
+  }
+
+  function updateMeta() {
+    const s = model.stats || {}, chars = input.value.length;
+    $("#emptyIn").hidden = chars > 0;
+    input.parentElement.classList.toggle("is-empty", chars === 0);
+    $("#inMeta").textContent = chars ? `${(s.words || 0).toLocaleString()} words` : "";
+    const lines = model.rows.length;
+    $("#outMeta").textContent = lines ? `${lines} lines` : "";
+    const mins = Math.max(1, Math.round((s.words || 0) / 230));
+    $("#status").innerHTML = lines
+      ? `<span class="hide-sm">${s.paragraphs} ¶</span><span class="hide-sm">${s.sentences} sentences</span><span>~${mins} min read</span>`
+      : "";
+  }
+
+  function visibleRows() { return [...out.querySelectorAll(".row:not(.placeholder-row)")]; }
+  function setActive(i, scroll = true) {
+    out.querySelectorAll(".row.active, .row.near, .row.stmt").forEach((r) => r.classList.remove("active", "near", "stmt"));
+    active = i;
+    if (i < 0) return;
+    const el = out.querySelector(`.row[data-i="${i}"]`);
+    if (!el) return;
+    el.classList.add("active");
+    if (el.dataset.s) out.querySelectorAll(`.row[data-s="${el.dataset.s}"]`).forEach((r) => r.classList.add("stmt"));
+    el.previousElementSibling?.classList.add("near");
+    el.nextElementSibling?.classList.add("near");
+    linkFromOutput(el.dataset.s, scroll);
+    if (scroll) {
+      if (scrollFocus()) return placeOnLine(el);
+      const top = el.offsetTop - out.offsetTop, h = out.clientHeight;
+      if (top < out.scrollTop + 48 || top > out.scrollTop + h - 96) out.scrollTop = top - h * 0.38;
+    }
+  }
+
+  const READ_LINE = 0.4;
+  const phoneMQ = matchMedia("(max-width: 700px)");
+  const isPhone = () => phoneMQ.matches;
+  const scrollFocus = () => state.focus && isPhone();
+  function readLineY() { const r = out.getBoundingClientRect(); return r.top + r.height * READ_LINE; }
+  function placeOnLine(el) {
+    const e = el.getBoundingClientRect();
+    out.scrollTop += (e.top + e.height / 2) - readLineY();
+  }
+  function rowAtLine() {
+    const r = out.getBoundingClientRect();
+    const hit = document.elementFromPoint(r.left + Math.min(r.width - 10, 90), readLineY());
+    const row = hit && hit.closest(".row");
+    return row && out.contains(row) && !row.classList.contains("placeholder-row") && row.dataset.s ? row : null;
+  }
+  function focusPadding() {
+    if (scrollFocus()) {
+      const h = out.clientHeight, rh = parseFloat(getComputedStyle(out).lineHeight) || 24;
+      out.style.paddingTop = Math.round(h * READ_LINE - rh / 2) + "px";
+      out.style.paddingBottom = Math.round(h * (1 - READ_LINE) - rh / 2) + "px";
+    } else {
+      out.style.paddingTop = "";
+      out.style.paddingBottom = "";
+    }
+  }
+  let lineRaf = 0;
+  out.addEventListener("scroll", () => {
+    if (!scrollFocus() || lineRaf) return;
+    lineRaf = requestAnimationFrame(() => {
+      lineRaf = 0;
+      const row = rowAtLine();
+      if (row && +row.dataset.i !== active) setActive(+row.dataset.i, false);
+    });
+  }, { passive: true });
+
+  function step(dir) {
+    const rows = visibleRows().filter((r) => r.querySelector(".t").textContent.trim());
+    if (!rows.length) return;
+    let idx = rows.findIndex((r) => +r.dataset.i === active);
+    idx = idx < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, idx + dir));
+    setActive(+rows[idx].dataset.i);
+  }
+  function toggleFold(p) { folded.has(p) ? folded.delete(p) : folded.add(p); render(); }
+
+  input.value = state.text;
+  document.documentElement.dataset.theme = state.theme;
+
+  let raf = 0;
+  input.addEventListener("input", () => {
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(() => { folded.clear(); render(); save(); });
+  });
+
+  const widthBtns = document.querySelectorAll(".seg button[data-w]");
+  widthBtns.forEach((b) => {
+    b.setAttribute("aria-pressed", String(+b.dataset.w === state.width));
+    b.addEventListener("click", () => {
+      state.width = +b.dataset.w;
+      widthBtns.forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      render(); save();
+    });
+  });
+
+  const focusBtn = $("#focusBtn");
+  function rowAtLineLoose() {
+    const hit = rowAtLine(); if (hit) return hit;
+    const y = readLineY();
+    return [...out.querySelectorAll(".row[data-s]")].find((r) => r.getBoundingClientRect().bottom > y) || null;
+  }
+  function setFocus(on, fromUser) {
+    const phone = isPhone();
+    const anchor = phone ? (on ? rowAtLineLoose() : out.querySelector(".row.active")) : null;
+    const anchorY = anchor ? anchor.getBoundingClientRect().top : 0;
+    state.focus = on;
+    focusBtn.setAttribute("aria-pressed", String(on));
+    $("#mFocus").setAttribute("aria-pressed", String(on));
+    out.classList.toggle("focus", on);
+    if (phone) {
+      focusPadding();
+      if (on) {
+        if (anchor) setActive(+anchor.dataset.i, false); else if (active < 0) step(0);
+        const a = out.querySelector(".row.active"); if (a) placeOnLine(a);
+      } else if (anchor) out.scrollTop += anchor.getBoundingClientRect().top - anchorY;
+    } else if (on && active < 0) step(0);
+    save();
+  }
+  focusBtn.addEventListener("click", () => setFocus(!state.focus, true));
+  $("#mFocus").addEventListener("click", () => setFocus(!state.focus, true));
+
+  const hlBtn = $("#hlBtn");
+  hlBtn.setAttribute("aria-pressed", String(state.hl));
+  hlBtn.addEventListener("click", () => {
+    state.hl = !state.hl;
+    hlBtn.setAttribute("aria-pressed", String(state.hl));
+    out.classList.toggle("plain", !state.hl);
+    save();
+  });
+
+  $("#themeBtn").addEventListener("click", () => {
+    state.theme = state.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = state.theme;
+    save();
+  });
+  $("#clearBtn").addEventListener("click", () => {
+    input.value = "";
+    $("#inName").textContent = "input.txt";
+    folded.clear(); render(); save(); input.focus();
+  });
+
+  out.addEventListener("focus", () => document.body.classList.add("out-focused"));
+  out.addEventListener("blur", () => document.body.classList.remove("out-focused"));
+  out.addEventListener("keydown", (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key;
+    if (k === "j" || k === "ArrowDown") { e.preventDefault(); step(1); }
+    else if (k === "k" || k === "ArrowUp") { e.preventDefault(); step(-1); }
+    else if (k === "f") { e.preventDefault(); setFocus(!state.focus); }
+    else if (k === "Escape" && state.focus) setFocus(false);
+    else if ((k === "z" || k === "Enter") && active >= 0) {
+      e.preventDefault();
+      const p = model.rows[active]?.para;
+      if (p >= 0) { const keep = active; toggleFold(p); setActive(keep, false); }
+    } else if (k === "g") { e.preventDefault(); active = -1; step(0); }
+    else if (k === "G") {
+      e.preventDefault();
+      const r = visibleRows();
+      r.length && setActive(+r[r.length - 1].dataset.i);
+    }
+  });
+
+  function paintBackdrop(sid) {
+    const sp = model.spans && model.spans[sid], t = input.value;
+    backdrop.innerHTML = sp
+      ? escapeHtml(t.slice(0, sp.start)) + "<mark>" + escapeHtml(t.slice(sp.start, sp.end)) + "</mark>" + escapeHtml(t.slice(sp.end)) + "\n"
+      : escapeHtml(t) + "\n";
+    backdrop.scrollTop = input.scrollTop;
+    return backdrop.querySelector("mark");
+  }
+  function markRows(sid) {
+    out.querySelectorAll(".row.linked").forEach((r) => r.classList.remove("linked"));
+    if (sid >= 0) out.querySelectorAll(`.row[data-s="${sid}"]`).forEach((r) => r.classList.add("linked"));
+  }
+  function linkFromOutput(sid, scrollInput, force) {
+    sid = sid == null || sid === "" ? -1 : +sid;
+    if (!force && sid === linkedSid) return;
+    linkedSid = sid;
+    markRows(sid);
+    const mark = paintBackdrop(sid);
+    if (scrollInput && mark) {
+      const top = mark.offsetTop - 80;
+      if (Math.abs(input.scrollTop - top) > 24) input.scrollTop = Math.max(0, top);
+    }
+  }
+  function linkFromInput() {
+    const pos = input.selectionStart;
+    const spans = model.spans || [];
+    let sid = -1;
+    for (let i = 0; i < spans.length; i++) {
+      const sp = spans[i];
+      if (sp && pos >= sp.start && pos <= sp.end) { sid = i; break; }
+    }
+    if (sid < 0) {
+      for (let i = 0; i < spans.length; i++) {
+        const sp = spans[i];
+        if (sp && pos >= sp.start) sid = i;
+      }
+    }
+    linkedSid = sid;
+    markRows(sid);
+    paintBackdrop(sid);
+    if (sid >= 0) {
+      const first = out.querySelector(`.row[data-s="${sid}"]`);
+      if (first) {
+        const top = first.offsetTop - out.offsetTop, h = out.clientHeight;
+        if (top < out.scrollTop + 24 || top > out.scrollTop + h - 80) out.scrollTop = Math.max(0, top - h * 0.35);
+      }
+    }
+  }
+  input.addEventListener("scroll", () => { backdrop.scrollTop = input.scrollTop; });
+  input.addEventListener("click", linkFromInput);
+  input.addEventListener("keyup", (e) => { if (!e.metaKey && !e.ctrlKey) requestAnimationFrame(linkFromInput); });
+
+  out.addEventListener("click", (e) => {
+    const f = e.target.closest("[data-fold]"), u = e.target.closest("[data-unfold]");
+    if (f) return toggleFold(+f.dataset.fold);
+    if (u) return toggleFold(+u.dataset.unfold);
+    const row = e.target.closest(".row:not(.placeholder-row)");
+    if (row) {
+      setActive(+row.dataset.i, false);
+      linkFromOutput(row.dataset.s, true, true);
+    }
+  });
+  out.addEventListener("mousemove", (e) => {
+    const row = e.target.closest(".row:not(.placeholder-row)");
+    if (row && row.dataset.s) linkFromOutput(row.dataset.s, false);
+  });
+
+  document.querySelectorAll("#sizeSeg button").forEach((b) => b.addEventListener("click", () => { state.size = b.dataset.size; applyText(); render(); save(); }));
+  document.querySelectorAll("#spaceSeg button").forEach((b) => b.addEventListener("click", () => { state.space = b.dataset.space; applyText(); render(); save(); }));
+  document.querySelectorAll("#lettersSeg button").forEach((b) => b.addEventListener("click", () => { state.letters = b.dataset.letters; applyText(); render(); save(); }));
+
+  let openPopEl = null, openPopBtn = null;
+  function closePop(returnFocus) {
+    if (!openPopEl) return;
+    openPopEl.hidden = true;
+    openPopBtn.setAttribute("aria-expanded", "false");
+    if (returnFocus) openPopBtn.focus();
+    openPopEl = openPopBtn = null;
+  }
+  function togglePop(pop, btn) {
+    if (openPopEl === pop) return closePop(false);
+    closePop(false);
+    const r = btn.getBoundingClientRect(), up = r.top > innerHeight * 0.6;
+    pop.style.top = up ? "auto" : r.bottom + 8 + "px";
+    const anchorTop = (btn.closest(".mbar") || btn).getBoundingClientRect().top;
+    pop.style.bottom = up ? innerHeight - anchorTop + 8 + "px" : "auto";
+    pop.style.right = Math.max(8, innerWidth - r.right) + "px";
+    pop.style.setProperty("--origin", up ? "bottom right" : "top right");
+    pop.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    openPopEl = pop; openPopBtn = btn;
+  }
+  $("#textBtn").addEventListener("click", (e) => { e.stopPropagation(); togglePop($("#textPop"), e.currentTarget); });
+  $("#mText").addEventListener("click", (e) => { e.stopPropagation(); togglePop($("#textPop"), e.currentTarget); });
+  $("#legendBtn").addEventListener("click", (e) => { e.stopPropagation(); togglePop($("#legendPop"), e.currentTarget); });
+  document.addEventListener("click", (e) => { if (openPopEl && !openPopEl.contains(e.target)) closePop(false); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && openPopEl) { e.stopPropagation(); closePop(true); } }, true);
+
+  const toastEl = $("#toast"); let toastT;
+  function toast(msg, err = false) {
+    toastEl.textContent = msg;
+    toastEl.classList.toggle("err", err);
+    toastEl.classList.add("show");
+    clearTimeout(toastT);
+    toastT = setTimeout(() => toastEl.classList.remove("show"), err ? 4500 : 2600);
+  }
+  const MAX_FILE = 25 * 1024 * 1024, MAX_CHARS = 300000;
+
+  async function openFile(file) {
+    if (!file) return;
+    const name = file.name || "file", ext = ((name.match(/\.([a-z0-9]+)$/i) || [])[1] || "").toLowerCase();
+    const isText = ["txt", "text", "md", "markdown"].includes(ext) || /^text\//.test(file.type);
+    if (!isText) return toast(`Can't open ${name}. Use a .txt or .md file.`, true);
+    if (file.size > MAX_FILE) return toast(`${name} is too large (25 MB max).`, true);
+    try {
+      let text = await file.text();
+      if (["md", "markdown"].includes(ext)) text = cleanMarkdown(text);
+      text = text.replace(/\r\n?/g, "\n").trim();
+      if (!text) return toast(`${name} is empty.`, true);
+      let note = "";
+      if (text.length > MAX_CHARS) { text = text.slice(0, MAX_CHARS); note = " · first 300k characters"; }
+      input.value = text;
+      $("#inName").textContent = name;
+      folded.clear(); active = -1; input.scrollTop = 0; out.scrollTop = 0;
+      render(); save();
+      if (isPhone()) setView("read");
+      toast(`Opened ${name}${note}`);
+    } catch (err) {
+      console.warn(err);
+      toast(`Couldn't read ${name}.`, true);
+    }
+  }
+  const fileInput = $("#fileInput");
+  $("#openBtn").addEventListener("click", () => fileInput.click());
+  $("#openBtn2").addEventListener("click", () => fileInput.click());
+  fileInput.addEventListener("change", () => { openFile(fileInput.files[0]); fileInput.value = ""; });
+  $("#pasteBtn").addEventListener("click", async () => {
+    try {
+      const t = await navigator.clipboard.readText();
+      if (!t) return toast("Clipboard is empty.", true);
+      input.value = t;
+      folded.clear(); render(); save();
+      if (isPhone()) setView("read");
+    } catch {
+      input.focus();
+      toast("Press Ctrl+V (or Cmd+V) to paste.");
+    }
+  });
+
+  const dropEl = $("#drop"); let dragDepth = 0;
+  const hasFiles = (e) => [...((e.dataTransfer && e.dataTransfer.types) || [])].includes("Files");
+  addEventListener("dragenter", (e) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth++; dropEl.classList.add("show"); });
+  addEventListener("dragover", (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; });
+  addEventListener("dragleave", (e) => { if (!hasFiles(e)) return; if (--dragDepth <= 0) { dragDepth = 0; dropEl.classList.remove("show"); } });
+  addEventListener("drop", (e) => { if (!hasFiles(e)) return; e.preventDefault(); dragDepth = 0; dropEl.classList.remove("show"); openFile(e.dataTransfer.files[0]); });
+
+  const mainEl = $("#main");
+  const panes = { text: $('section[aria-label="Input"]'), read: $('section[aria-label="Output"]') };
+  function syncInert() {
+    panes.text.inert = isPhone() && view !== "text";
+    panes.read.inert = isPhone() && view !== "read";
+  }
+  function setView(v) {
+    view = v === "text" ? "text" : "read";
+    document.body.dataset.view = view;
+    document.querySelectorAll(".mswitch button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === view)));
+    if (view === "read" && document.activeElement === input) input.blur();
+    syncInert(); closePop(false);
+  }
+  phoneMQ.addEventListener("change", () => { syncInert(); focusPadding(); });
+  document.querySelectorAll(".mswitch button").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
+  $("#editBtn").addEventListener("click", () => setView("text"));
+
+  const jump = $("#jump");
+  let jumpAction = null, jumpT;
+  function hideJump() {
+    jump.classList.remove("show");
+    clearTimeout(jumpT);
+    jumpT = setTimeout(() => { if (!jump.classList.contains("show")) jump.hidden = true; }, 220);
+  }
+  function showJump(label, action) {
+    if (!isPhone()) return;
+    jump.textContent = label; jumpAction = action; jump.hidden = false;
+    const bar = document.querySelector(".mbar").getBoundingClientRect();
+    jump.style.top = Math.round(bar.top - 12 - 40) + "px";
+    requestAnimationFrame(() => jump.classList.add("show"));
+    clearTimeout(jumpT); jumpT = setTimeout(hideJump, 5000);
+  }
+  jump.addEventListener("click", () => { const a = jumpAction; hideJump(); if (a) a(); });
+
+  function readHash() {
+    if (!location.hash.startsWith("#t=")) return;
+    let t; try { t = decodeURIComponent(location.hash.slice(3)); } catch { return; }
+    history.replaceState(null, "", location.pathname + location.search);
+    input.value = t;
+    folded.clear(); render(); save();
+  }
+  addEventListener("hashchange", readHash);
+
+  document.fonts.ready.then(() => { charW = 0; render(); });
+  let rz;
+  addEventListener("resize", () => {
+    clearTimeout(rz);
+    rz = setTimeout(() => { if (fitWidth() !== lastFit) render(); closePop(false); }, 120);
+  });
+
+  applyText();
+  readHash();
+  render();
+  setFocus(state.focus);
+  setView(input.value.trim() ? "read" : "text");
+  window.__codeshape = { reshape, toPlain: () => toPlain(model.rows), locateSpans, setView, get view() { return view; }, get model() { return model; } };
+})();
+</script>
+</body>
+</html>
